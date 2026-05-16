@@ -103,12 +103,12 @@ impl ChatWidget {
     ) -> (bool, Option<AppCommand>) {
         if !self.is_session_configured() {
             tracing::warn!("cannot submit user message before session is configured; queueing");
-            self.input_queue
-                .queued_user_messages
-                .push_front(QueuedUserMessage::from(user_message));
-            self.input_queue
-                .queued_user_message_history_records
-                .push_front(history_record);
+            self.input_queue.insert_queued_user_message(
+                user_message,
+                QueuedInputAction::Plain,
+                history_record,
+                QueuedUserMessageInsertPosition::Front,
+            );
             self.refresh_pending_input_preview();
             return (true, None);
         }
@@ -116,6 +116,7 @@ impl ChatWidget {
             && user_message.local_images.is_empty()
             && user_message.remote_image_urls.is_empty()
         {
+            self.input_queue.clear_queued_user_message_edit();
             return (false, None);
         }
         if (!user_message.local_images.is_empty() || !user_message.remote_image_urls.is_empty())
@@ -158,6 +159,9 @@ impl ChatWidget {
                     stripped.trim().to_string(),
                 )),
             };
+            if app_command.is_some() {
+                self.input_queue.clear_queued_user_message_edit();
+            }
             return (app_command.is_some(), app_command);
         }
 
@@ -354,6 +358,7 @@ impl ChatWidget {
         if !self.submit_op(op.clone()) {
             return (false, None);
         }
+        self.input_queue.clear_queued_user_message_edit();
         if render_in_history {
             self.input_queue.user_turn_pending_start = true;
         }

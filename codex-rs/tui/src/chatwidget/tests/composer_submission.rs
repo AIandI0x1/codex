@@ -714,6 +714,95 @@ async fn queued_restore_with_remote_images_keeps_local_placeholder_mapping() {
 }
 
 #[tokio::test]
+async fn edited_queued_message_requeues_at_original_position() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane.set_task_running(true);
+
+    for text in ["first queued", "second queued", "third queued"] {
+        chat.input_queue
+            .queued_user_messages
+            .push_back(UserMessage::from(text).into());
+        chat.input_queue
+            .queued_user_message_history_records
+            .push_back(UserMessageHistoryRecord::UserMessageText);
+    }
+
+    let queued_message = chat
+        .input_queue
+        .queued_user_messages
+        .remove(1)
+        .expect("second queued message");
+    let history_record = chat
+        .input_queue
+        .queued_user_message_history_records
+        .remove(1)
+        .expect("second queued history record");
+    chat.input_queue.begin_queued_user_message_edit(1);
+    chat.restore_user_message_to_composer(user_message_for_restore(
+        queued_message.into_user_message(),
+        &history_record,
+    ));
+
+    chat.bottom_pane
+        .set_composer_text("second edited".to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert_eq!(
+        chat.queued_user_message_texts(),
+        vec!["first queued", "second edited", "third queued"]
+    );
+    assert!(chat.input_queue.active_queued_user_message_edit.is_none());
+}
+
+#[tokio::test]
+async fn edited_queued_message_position_tracks_queue_drain() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.bottom_pane.set_task_running(true);
+
+    for text in ["first queued", "second queued", "third queued"] {
+        chat.input_queue
+            .queued_user_messages
+            .push_back(UserMessage::from(text).into());
+        chat.input_queue
+            .queued_user_message_history_records
+            .push_back(UserMessageHistoryRecord::UserMessageText);
+    }
+
+    let queued_message = chat
+        .input_queue
+        .queued_user_messages
+        .remove(1)
+        .expect("second queued message");
+    let history_record = chat
+        .input_queue
+        .queued_user_message_history_records
+        .remove(1)
+        .expect("second queued history record");
+    chat.input_queue.begin_queued_user_message_edit(1);
+    chat.restore_user_message_to_composer(user_message_for_restore(
+        queued_message.into_user_message(),
+        &history_record,
+    ));
+
+    let (drained, _) = chat
+        .pop_next_queued_user_message()
+        .expect("first queued message should drain");
+    assert_eq!(drained.text, "first queued");
+
+    chat.bottom_pane
+        .set_composer_text("second edited".to_string(), Vec::new(), Vec::new());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert_eq!(
+        chat.queued_user_message_texts(),
+        vec!["second edited", "third queued"]
+    );
+    assert!(chat.input_queue.active_queued_user_message_edit.is_none());
+}
+
+#[tokio::test]
 async fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(Some("gpt-5")).await;
     chat.thread_id = Some(ThreadId::new());
@@ -948,6 +1037,7 @@ async fn restore_thread_input_state_syncs_sleep_inhibitor_state() {
         rejected_steer_history_records: VecDeque::new(),
         queued_user_messages: VecDeque::new(),
         queued_user_message_history_records: VecDeque::new(),
+        active_queued_user_message_edit: None,
         user_turn_pending_start: false,
         current_collaboration_mode: chat.current_collaboration_mode.clone(),
         active_collaboration_mask: chat.active_collaboration_mask.clone(),

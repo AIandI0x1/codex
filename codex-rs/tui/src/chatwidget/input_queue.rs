@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 use super::PendingSteer;
 use super::QueuedUserMessage;
+use super::QueuedUserMessageEdit;
 use super::UserMessage;
 use super::UserMessageHistoryRecord;
 use super::user_message_preview_text;
@@ -18,6 +19,12 @@ pub(super) struct PendingInputPreview {
     pub(super) rejected_steers: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueuedUserMessageInsertPosition {
+    Front,
+    Back,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct InputQueueState {
     /// User inputs queued while a turn is in progress.
@@ -27,6 +34,9 @@ pub(super) struct InputQueueState {
     /// stays in lockstep with `queued_user_messages`, with missing entries
     /// treated as user-message text.
     pub(super) queued_user_message_history_records: VecDeque<UserMessageHistoryRecord>,
+    /// Original insertion slot for a queued user message currently restored
+    /// into the composer for editing.
+    pub(super) active_queued_user_message_edit: Option<QueuedUserMessageEdit>,
     /// A user turn has been submitted to core, but `TurnStarted` has not arrived yet.
     pub(super) user_turn_pending_start: bool,
     /// User messages that tried to steer a non-regular turn and must be retried first.
@@ -52,11 +62,57 @@ impl InputQueueState {
     pub(super) fn clear(&mut self) {
         self.queued_user_messages.clear();
         self.queued_user_message_history_records.clear();
+        self.active_queued_user_message_edit = None;
         self.user_turn_pending_start = false;
         self.rejected_steers_queue.clear();
         self.rejected_steer_history_records.clear();
         self.pending_steers.clear();
         self.submit_pending_steers_after_interrupt = false;
+    }
+
+    pub(super) fn begin_queued_user_message_edit(&mut self, index: usize) {
+        self.active_queued_user_message_edit = Some(QueuedUserMessageEdit { index });
+    }
+
+    pub(super) fn clear_queued_user_message_edit(&mut self) {
+        self.active_queued_user_message_edit = None;
+    }
+
+    pub(super) fn note_queued_user_message_popped_front(&mut self) {
+        if let Some(edit) = &mut self.active_queued_user_message_edit
+            && edit.index > 0
+        {
+            edit.index -= 1;
+        }
+    }
+
+    pub(super) fn insert_queued_user_message(
+        &mut self,
+        user_message: UserMessage,
+        action: crate::bottom_pane::QueuedInputAction,
+        history_record: UserMessageHistoryRecord,
+        fallback_position: QueuedUserMessageInsertPosition,
+    ) {
+        let queued_message = QueuedUserMessage::new(user_message, action);
+        if let Some(edit) = self.active_queued_user_message_edit.take() {
+            let index = edit.index.min(self.queued_user_messages.len());
+            self.queued_user_messages.insert(index, queued_message);
+            self.queued_user_message_history_records
+                .insert(index, history_record);
+        } else {
+            match fallback_position {
+                QueuedUserMessageInsertPosition::Front => {
+                    self.queued_user_messages.push_front(queued_message);
+                    self.queued_user_message_history_records
+                        .push_front(history_record);
+                }
+                QueuedUserMessageInsertPosition::Back => {
+                    self.queued_user_messages.push_back(queued_message);
+                    self.queued_user_message_history_records
+                        .push_back(history_record);
+                }
+            }
+        }
     }
 
     pub(super) fn preview(&self) -> PendingInputPreview {
@@ -107,6 +163,7 @@ mod tests {
         state
             .queued_user_messages
             .push_back(UserMessage::from("queued").into());
+        state.begin_queued_user_message_edit(0);
         state
             .rejected_steers_queue
             .push_back(UserMessage::from("rejected"));
@@ -145,6 +202,7 @@ mod tests {
 
         assert!(state.queued_user_messages.is_empty());
         assert!(state.queued_user_message_history_records.is_empty());
+        assert!(state.active_queued_user_message_edit.is_none());
         assert!(!state.user_turn_pending_start);
         assert!(state.rejected_steers_queue.is_empty());
         assert!(state.rejected_steer_history_records.is_empty());

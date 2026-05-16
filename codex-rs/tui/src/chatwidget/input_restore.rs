@@ -21,6 +21,7 @@ impl ChatWidget {
                 .queued_user_messages
                 .pop_front()
                 .map(|user_message| {
+                    self.input_queue.note_queued_user_message_popped_front();
                     let history_record = self
                         .input_queue
                         .queued_user_message_history_records
@@ -55,6 +56,8 @@ impl ChatWidget {
 
     pub(super) fn pop_latest_queued_user_message(&mut self) -> Option<UserMessage> {
         if let Some(user_message) = self.input_queue.queued_user_messages.pop_back() {
+            self.input_queue
+                .begin_queued_user_message_edit(self.input_queue.queued_user_messages.len());
             let history_record = self
                 .input_queue
                 .queued_user_message_history_records
@@ -65,6 +68,7 @@ impl ChatWidget {
                 &history_record,
             ))
         } else {
+            self.input_queue.clear_queued_user_message_edit();
             let user_message = self.input_queue.rejected_steers_queue.pop_back()?;
             let history_record = self
                 .input_queue
@@ -191,6 +195,7 @@ impl ChatWidget {
             .queued_user_messages
             .drain(..)
             .collect::<Vec<_>>();
+        self.input_queue.clear_queued_user_message_edit();
         let mut queued_history_records = self
             .input_queue
             .queued_user_message_history_records
@@ -273,6 +278,7 @@ impl ChatWidget {
                 .input_queue
                 .queued_user_message_history_records
                 .clone(),
+            active_queued_user_message_edit: self.input_queue.active_queued_user_message_edit,
             user_turn_pending_start: self.input_queue.user_turn_pending_start,
             current_collaboration_mode: self.current_collaboration_mode.clone(),
             active_collaboration_mask: self.active_collaboration_mask.clone(),
@@ -348,6 +354,8 @@ impl ChatWidget {
             self.input_queue.queued_user_messages = input_state.queued_user_messages;
             self.input_queue.queued_user_message_history_records =
                 input_state.queued_user_message_history_records;
+            self.input_queue.active_queued_user_message_edit =
+                input_state.active_queued_user_message_edit;
             self.input_queue.queued_user_message_history_records.resize(
                 self.input_queue.queued_user_messages.len(),
                 UserMessageHistoryRecord::UserMessageText,

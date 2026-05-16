@@ -53,12 +53,15 @@ impl ChatWidget {
             }
             InputResult::Command(cmd) => {
                 self.handle_slash_command_dispatch(cmd);
+                self.input_queue.clear_queued_user_message_edit();
             }
             InputResult::ServiceTierCommand(command) => {
                 self.handle_service_tier_command_dispatch(command);
+                self.input_queue.clear_queued_user_message_edit();
             }
             InputResult::CommandWithArgs(cmd, args, text_elements) => {
                 self.handle_slash_command_with_args_dispatch(cmd, args, text_elements);
+                self.input_queue.clear_queued_user_message_edit();
             }
             InputResult::None => {}
         }
@@ -78,14 +81,15 @@ impl ChatWidget {
         action: QueuedInputAction,
     ) {
         if !self.is_session_configured() || self.is_user_turn_pending_or_running() {
-            self.input_queue
-                .queued_user_messages
-                .push_back(QueuedUserMessage::new(user_message, action));
-            self.input_queue
-                .queued_user_message_history_records
-                .push_back(UserMessageHistoryRecord::UserMessageText);
+            self.input_queue.insert_queued_user_message(
+                user_message,
+                action,
+                UserMessageHistoryRecord::UserMessageText,
+                QueuedUserMessageInsertPosition::Back,
+            );
             self.refresh_pending_input_preview();
         } else {
+            self.input_queue.clear_queued_user_message_edit();
             self.submit_user_message(user_message);
         }
     }
